@@ -9,7 +9,18 @@
     "build:uat": "tsc && vite build --mode uat --outDir dist-uat",
     "build:prod": "tsc && vite build --mode prod --outDir dist-prod",
     "build:all": "npm run build:uat && npm run build:prod",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "node scripts/deploy.mjs",
+    "test:deploy": "node --test tests/deploy-runs.test.mjs"
+  },
+  "depickDeploy": {
+    "repo": "depick-official/DePick.Bot",
+    "imagePipeline": false,
+    "versionEndpoint": false,
+    "stages": {
+      "uat": { "branch": "dev", "host": "bot-uat.depick.wtf", "live": false, "note": "test bed — verify here first" },
+      "prod": { "branch": "main", "host": "bot.depick.wtf", "live": true, "note": "LIVE for everyone — tag must be on main" }
+    }
   },
   "dependencies": {
     "axios": "^1.6.2",

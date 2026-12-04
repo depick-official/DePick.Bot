@@ -66,88 +66,39 @@ Without wallet SDKs, OAuth libraries, and other heavy dependencies, the producti
 
 ## Deployment
 
-### To Backend (Recommended)
-
-The bot is deployed directly to the NestJS backend at `/bot/` path:
+Three steps. A person always runs the third; nothing deploys on push or merge. The sites
+are bot-uat.depick.wtf (uat) and bot.depick.wtf (prod), served by nginx from
+`/root/depick/<stage>/bot-frontend/` on the VPS.
 
 ```bash
-# From DePick.Bot directory
-./deploy-to-backend.sh
+# 1. the code is on dev
+git checkout dev && git pull
+
+# 2. tag it
+git tag v3.7.0 && git push origin v3.7.0
+
+# 3. put the tag on a stage: answer two questions, confirm, watch it finish
+npm run deploy
 ```
 
-This will:
-1. Build the bot (`npm run build`)
-2. Copy `dist/` to `../DePick.BE/public/`
-3. Backend serves static files at `/bot/` prefix
+Step 3 asks which stage (showing what each one runs now) and which version (only tags that
+can go there), shows what will change and asks you to confirm — for prod you type `prod`,
+and the tool warns if uat is not running that version yet. It then follows the GitHub
+Actions run, which builds the tag with the stage's Infisical env (`npm run build:<stage>`),
+copies `dist-<stage>/` to the VPS and curls the site. In a hurry:
+`npm run deploy -- uat v3.7.0` (`--yes`, `--dry-run`, `--help`). Without a terminal: GitHub
+→ Actions → **deploy** → Run workflow, "Use workflow from" = `dev` for uat, `main` for prod.
 
-**Benefits:**
-- Single deployment
-- No CORS issues (same origin)
-- Simpler architecture
-- Uses relative API URLs
+| Rule | Meaning |
+|---|---|
+| Tags are `vMAJOR.MINOR.PATCH` and only go up | Anything else is refused. `CA_v…` style tags are not deployable. |
+| uat takes tags on `dev` | uat deploys need a tag too (no more "deploy whatever is on the branch"). |
+| prod takes tags on `main` only | Release = PR dev → main, merged with a merge commit, then step 3 again. `npm run deploy` offers to open that PR. |
+| Rollback = step 3 with the previous tag | The workflow rebuilds that tag. |
 
-**Access:**
-- Development: `http://localhost:3001/bot/predict?auth_token=JWT`
-- Production: `https://yourdomain.com/bot/predict?auth_token=JWT`
+**You need:** Node (you have it) and `gh` logged in with write access. Same on Windows, macOS
+and Linux. Full procedure across all repos:
+[depick-infra docs/11-deploying.md](https://github.com/depick-official/depick-infra/blob/main/docs/11-deploying.md).
 
-### Environment Variables
-
-Backend serves the bot, so set in `DePick.BE/.env`:
-```
-URL_HOSTING_TELEGRAM_APP=https://yourdomain.com
-```
-
-Bot uses same origin for API calls (no `VITE_API_URL` needed).
-
-### Deploy to VPS (SCP / rsync)
-
-If you want to deploy frontend static files directly to VPS:
-
-**Target VPS**
-- Host: `82.112.250.76`
-- User: `root`
-- Deploy path (uat): `/root/depick/uat/bot-frontend/`
-- Deploy path (prod): `/root/depick/prod/bot-frontend/`
-
-1. Build all environments:
-```bash
-npm run build:all
-```
-
-2. Deploy to UAT
-  
-Clean old UAT files (optional):
-```bash
-ssh root@82.112.250.76 "rm -rf /root/depick/uat/bot-frontend/*"
-```
-
-Upload UAT with SCP:
-```bash
-scp -r dist-uat/* root@82.112.250.76:/root/depick/uat/bot-frontend/
-```
-
-Or upload UAT with rsync (recommended):
-```bash
-rsync -avz --delete dist-uat/ root@82.112.250.76:/root/depick/uat/bot-frontend/
-```
-
-3. Deploy to PROD
-
-Clean old PROD files (optional):
-```bash
-ssh root@82.112.250.76 "rm -rf /root/depick/prod/bot-frontend/*"
-```
-
-Upload PROD with SCP:
-```bash
-scp -r dist-prod/* root@82.112.250.76:/root/depick/prod/bot-frontend/
-```
-
-Or upload PROD with rsync (recommended):
-```bash
-rsync -avz --delete dist-prod/ root@82.112.250.76:/root/depick/prod/bot-frontend/
-```
-
-#### Notes
-- `scp` is simple and works almost everywhere.
-- `rsync --delete` keeps VPS directory exactly in sync with local build output.
+Manual `scp`/`rsync` uploads and `deploy-to-backend.sh` (serving the bot from the backend's
+`/bot/` path) are retired; the workflow is the only path that writes to the VPS.

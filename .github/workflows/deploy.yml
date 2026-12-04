@@ -1,0 +1,108 @@
+name: deploy
+run-name: deploy ${{ inputs.tag }} to ${{ inputs.stage }}
+
+# Builds the tag on the runner and copies the stage's dist to the VPS. Started by a person,
+# normally through `npm run deploy` (scripts/deploy.mjs), which runs the same checks first.
+#   uat   accepts a vX.Y.Z tag that sits on `dev`
+#   prod  accepts a vX.Y.Z tag that sits on `main`  (release = merge dev -> main by PR)
+# Runbook: README.md "Deployment"; across repos: depick-infra docs/11-deploying.md.
+#
+# The rsync target is the HOST path (/root/depick/<stage>/bot-frontend/); nginx mounts it
+# read-only at /var/www/<stage>/bot-frontend inside its container.
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Stage to deploy'
+        required: true
+        type: choice
+        default: uat
+        options:
+          - uat
+          - prod
+      tag:
+        description: 'Tag to deploy (vX.Y.Z; must be on main for prod, on dev for uat)'
+        required: true
+
+concurrency:
+  group: deploy-bot-${{ inputs.stage }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.stage }}
+    env:
+      STAGE: ${{ inputs.stage }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify tag is on the stage branch
+        run: |
+          BRANCH=${{ inputs.stage == 'prod' && 'main' || 'dev' }}
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a vX.Y.Z tag"; exit 1
+          fi
+          git fetch origin "$BRANCH":"refs/remotes/origin/$BRANCH" --no-tags
+          TAG_SHA=$(git rev-list -n 1 "$TAG" 2>/dev/null || echo "")
+          if [ -z "$TAG_SHA" ]; then
+            echo "Tag $TAG does not exist"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$TAG_SHA" "origin/$BRANCH"; then
+            echo "Tag $TAG (commit $TAG_SHA) is not on $BRANCH"
+            exit 1
+          fi
+          echo "Tag $TAG is on $BRANCH (commit $TAG_SHA)"
+
+      # Per-stage build script and output dir (package.json build:uat / build:prod) and the
+      # site to smoke-check.
+      - name: Resolve stage settings
+        id: ctx
+        run: |
+          echo "outdir=dist-$STAGE"        >> "$GITHUB_OUTPUT"
+          echo "build_script=build:$STAGE" >> "$GITHUB_OUTPUT"
+          echo "host=$([ "$STAGE" = prod ] && echo bot.depick.wtf || echo bot-uat.depick.wtf)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci
+
+      # Build-time env (VITE_*) from the self-hosted Infisical, env = stage, written to the
+      # file vite's --mode <stage> reads. One machine identity (repo secrets
+      # INFISICAL_CLIENT_ID / INFISICAL_CLIENT_SECRET) with read access to the depick-bot
+      # project's uat and prod, like the other frontend repos.
+      - name: Pull build-time env from Infisical
+        uses: Infisical/secrets-action@v1.0.16
+        with:
+          domain: https://infisical.depick.wtf
+          method: universal
+          client-id: ${{ secrets.INFISICAL_CLIENT_ID }}
+          client-secret: ${{ secrets.INFISICAL_CLIENT_SECRET }}
+          project-slug: depick-bot
+          env-slug: ${{ inputs.stage }}
+          export-type: file
+          file-output-path: /.env.${{ inputs.stage }}
+
+      - run: npm run ${{ steps.ctx.outputs.build_script }}
+
+      - name: Deploy via rsync
+        uses: easingthemes/ssh-deploy@v6.0.1
+        with:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
+          REMOTE_HOST: ${{ secrets.VPS_HOST }}
+          REMOTE_USER: ${{ secrets.VPS_USER }}
+          SOURCE: '${{ steps.ctx.outputs.outdir }}/'
+          TARGET: /root/depick/${{ inputs.stage }}/bot-frontend/
+          ARGS: '-rlgoDzvc --delete'
+
+      - name: Smoke check
+        run: curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "https://${{ steps.ctx.outputs.host }}/" || exit 1

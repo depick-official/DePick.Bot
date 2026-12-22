@@ -16,6 +16,7 @@
 
 import axios from 'axios';
 import { LoginProvider } from '../types/User';
+import { getDeviceId } from '../utils/device';
 import { tokenUtils } from '../utils/token';
 
 interface WebappAuthResponse {
@@ -94,6 +95,7 @@ async function bootstrapAuthOnce(): Promise<string> {
         headers: {
           'Content-Type': 'application/json',
           'ngrok-skip-browser-warning': 'true',
+          'x-device-id': getDeviceId(),
         },
         timeout: 15000,
       },
@@ -115,6 +117,7 @@ async function bootstrapAuthOnce(): Promise<string> {
         headers: {
           'Content-Type': 'application/json',
           'ngrok-skip-browser-warning': 'true',
+          'x-device-id': getDeviceId(),
         },
         timeout: 15000,
       },
@@ -133,6 +136,7 @@ async function bootstrapAuthOnce(): Promise<string> {
         headers: {
           'Content-Type': 'application/json',
           'ngrok-skip-browser-warning': 'true',
+          'x-device-id': getDeviceId(),
         },
         timeout: 15000,
       },

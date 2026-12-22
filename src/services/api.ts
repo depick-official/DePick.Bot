@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 import { tokenUtils } from '../utils/token';
+import { getDeviceId } from '../utils/device';
 import { bootstrapAuth } from './auth-bootstrap';
 import { Prediction, QuoteRequest, QuoteResponse } from '../types/Prediction';
 import { PredictionRecord, CreatePredictionRecordRequest, CreatePredictionResult } from '../types/PredictionRecord';
@@ -68,6 +69,9 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // Device binding (backend DeviceBindingService): sent on every request so the login
+    // routes need no special casing.
+    config.headers['x-device-id'] = getDeviceId();
     return config;
   },
   (error) => {
